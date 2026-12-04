@@ -56,24 +56,22 @@ def download_dataset(destination: str | Path) -> Path:
                 payload = response.read()
             # Validate in a temporary file before replacing any existing dataset.
             # A failed mirror must never delete a user's previous local copy.
-            with tempfile.NamedTemporaryFile(
-                mode="wb", dir=destination.parent, suffix=".csv", delete=False
-            ) as staged:
-                staged_path = Path(staged.name)
-                try:
-                    staged.write(payload)
-                except BaseException:
-                    # Even an interrupted or failed write must not leak staging files.
-                    staged_path.unlink(missing_ok=True)
-                    raise
+            staged_path = None
             try:
+                with tempfile.NamedTemporaryFile(
+                    mode="wb", dir=destination.parent, suffix=".csv", delete=False
+                ) as staged:
+                    staged_path = Path(staged.name)
+                    staged.write(payload)
                 df = pd.read_csv(staged_path)
                 validate_columns(df)
                 if len(df) != 1025:
                     raise ValueError(f"Expected 1025 rows, downloaded {len(df)}")
                 os.replace(staged_path, destination)
             finally:
-                staged_path.unlink(missing_ok=True)
+                # Clean up after the file has closed, including if __exit__ fails.
+                if staged_path is not None:
+                    staged_path.unlink(missing_ok=True)
             return destination
         except Exception as exc:  # noqa: BLE001 - report all mirror failures
             errors.append(f"{url}: {exc}")
