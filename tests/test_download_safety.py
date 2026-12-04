@@ -123,3 +123,36 @@ def test_keyboard_interrupt_during_staging_preserves_dataset_and_cleans_up(tmp_p
     assert destination.read_bytes() == original
     assert not staged_path.exists()
     assert sorted(tmp_path.iterdir()) == [destination]
+
+
+def test_staging_context_exit_failure_preserves_dataset_and_cleans_up(tmp_path):
+    """A failure while closing the staged file must not leak the partial CSV."""
+    destination = tmp_path / "heart_data.csv"
+    original = b"existing user dataset\\n"
+    destination.write_bytes(original)
+    staged_path = tmp_path / "close_failed.csv"
+
+    class FailingCloseFile:
+        name = str(staged_path)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            raise OSError("simulated close failure")
+
+        def write(self, payload):
+            staged_path.write_bytes(payload)
+
+    def fake_named_temporary_file(**kwargs):
+        staged_path.touch()
+        return FailingCloseFile()
+
+    with patch("data.urlopen", return_value=io.BytesIO(b"some payload")):
+        with patch("data.tempfile.NamedTemporaryFile", side_effect=fake_named_temporary_file):
+            with pytest.raises(RuntimeError, match="Could not download dataset"):
+                download_dataset(destination)
+
+    assert destination.read_bytes() == original
+    assert not staged_path.exists()
+    assert sorted(tmp_path.iterdir()) == [destination]
