@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
+import tempfile
 from pathlib import Path
 from typing import Iterable
 from urllib.request import urlopen
@@ -52,16 +54,27 @@ def download_dataset(destination: str | Path) -> Path:
         try:
             with urlopen(url, timeout=30) as response:
                 payload = response.read()
-            destination.write_bytes(payload)
-            df = pd.read_csv(destination)
-            validate_columns(df)
-            if len(df) != 1025:
-                raise ValueError(f"Expected 1025 rows, downloaded {len(df)}")
+            # Validate in a temporary file before replacing any existing dataset.
+            # A failed mirror must never delete a user's previous local copy.
+            staged_path = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="wb", dir=destination.parent, suffix=".csv", delete=False
+                ) as staged:
+                    staged_path = Path(staged.name)
+                    staged.write(payload)
+                df = pd.read_csv(staged_path)
+                validate_columns(df)
+                if len(df) != 1025:
+                    raise ValueError(f"Expected 1025 rows, downloaded {len(df)}")
+                os.replace(staged_path, destination)
+            finally:
+                # Clean up after the file has closed, including if __exit__ fails.
+                if staged_path is not None:
+                    staged_path.unlink(missing_ok=True)
             return destination
         except Exception as exc:  # noqa: BLE001 - report all mirror failures
             errors.append(f"{url}: {exc}")
-            if destination.exists():
-                destination.unlink()
 
     raise RuntimeError("Could not download dataset.\n" + "\n".join(errors))
 
