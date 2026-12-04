@@ -54,3 +54,38 @@ def test_replace_failure_preserves_existing_dataset_and_removes_staging(tmp_path
 
     assert destination.read_bytes() == original
     assert sorted(tmp_path.iterdir()) == [destination]
+
+
+def test_staging_write_failure_preserves_dataset_and_cleans_up(tmp_path):
+    destination = tmp_path / "heart_data.csv"
+    original = b"existing user dataset\\n"
+    destination.write_bytes(original)
+
+    class FailingStagedFile:
+        def __init__(self, name):
+            self.name = str(name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def write(self, payload):
+            Path(self.name).write_bytes(b"partial download")
+            raise OSError("simulated disk full")
+
+    staged_path = tmp_path / "partial.csv"
+
+    def fake_named_temporary_file(**kwargs):
+        staged_path.touch()
+        return FailingStagedFile(staged_path)
+
+    with patch("data.urlopen", return_value=io.BytesIO(b"some payload")):
+        with patch("data.tempfile.NamedTemporaryFile", side_effect=fake_named_temporary_file):
+            with pytest.raises(RuntimeError, match="Could not download dataset"):
+                download_dataset(destination)
+
+    assert destination.read_bytes() == original
+    assert not staged_path.exists()
+    assert sorted(tmp_path.iterdir()) == [destination]
