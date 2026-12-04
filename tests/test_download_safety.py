@@ -38,3 +38,19 @@ def test_successful_download_replaces_dataset_after_validation(tmp_path):
     assert result == destination
     assert pd.read_csv(destination).shape == (1025, len(EXPECTED_COLUMNS))
     assert sorted(tmp_path.iterdir()) == [destination]
+
+
+def test_replace_failure_preserves_existing_dataset_and_removes_staging(tmp_path):
+    destination = tmp_path / "heart_data.csv"
+    original = b"existing user dataset\n"
+    destination.write_bytes(original)
+    row = {column: 0 for column in EXPECTED_COLUMNS}
+    valid_payload = pd.DataFrame([row] * 1025).to_csv(index=False).encode()
+
+    with patch("data.urlopen", return_value=io.BytesIO(valid_payload)):
+        with patch("data.os.replace", side_effect=OSError("simulated replacement failure")):
+            with pytest.raises(RuntimeError, match="Could not download dataset"):
+                download_dataset(destination)
+
+    assert destination.read_bytes() == original
+    assert sorted(tmp_path.iterdir()) == [destination]
