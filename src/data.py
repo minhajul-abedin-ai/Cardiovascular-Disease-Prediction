@@ -60,7 +60,12 @@ def download_dataset(destination: str | Path) -> Path:
                 mode="wb", dir=destination.parent, suffix=".csv", delete=False
             ) as staged:
                 staged_path = Path(staged.name)
-                staged.write(payload)
+                try:
+                    staged.write(payload)
+                except BaseException:
+                    # Even an interrupted or failed write must not leak staging files.
+                    staged_path.unlink(missing_ok=True)
+                    raise
             try:
                 df = pd.read_csv(staged_path)
                 validate_columns(df)
