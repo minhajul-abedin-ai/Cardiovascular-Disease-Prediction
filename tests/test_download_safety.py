@@ -89,3 +89,37 @@ def test_staging_write_failure_preserves_dataset_and_cleans_up(tmp_path):
     assert destination.read_bytes() == original
     assert not staged_path.exists()
     assert sorted(tmp_path.iterdir()) == [destination]
+
+
+def test_keyboard_interrupt_during_staging_preserves_dataset_and_cleans_up(tmp_path):
+    """An interrupted write must propagate and remove its partial staging file."""
+    destination = tmp_path / "heart_data.csv"
+    original = b"existing user dataset\n"
+    destination.write_bytes(original)
+    staged_path = tmp_path / "interrupted.csv"
+
+    class InterruptedStagedFile:
+        name = str(staged_path)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def write(self, payload):
+            staged_path.write_bytes(b"partial download")
+            raise KeyboardInterrupt("simulated interruption")
+
+    def fake_named_temporary_file(**kwargs):
+        staged_path.touch()
+        return InterruptedStagedFile()
+
+    with patch("data.urlopen", return_value=io.BytesIO(b"some payload")):
+        with patch("data.tempfile.NamedTemporaryFile", side_effect=fake_named_temporary_file):
+            with pytest.raises(KeyboardInterrupt, match="simulated interruption"):
+                download_dataset(destination)
+
+    assert destination.read_bytes() == original
+    assert not staged_path.exists()
+    assert sorted(tmp_path.iterdir()) == [destination]
